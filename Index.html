@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Add a receipt photo</title>
+<!--
+  Newbury Expense Reports: the page a phone opens from "Add from phone".
+  It is hosted outside Google on purpose. A phone browser signed in to more than one Google account cannot
+  open the app's own script.google.com page ("Sorry, unable to open the file at this time"). This page sends
+  the photo to the app in the background without using the phone's Google sign-ins, so that cannot happen.
+  It can do one thing: send a receipt photo for the one-hour, one-time code in its link (after the #).
+  ENDPOINT is the web app URL of the "Phone photo upload" deployment (Settings tab: Phone upload URL).
+-->
+<style>
+  :root{--ink:#1c2a27;--muted:#5d6b68;--line:#d5dcda;--brand:#1f6b5c;--bg:#f4f6f5;--card:#fff;--err:#a12a2a}
+  @media (prefers-color-scheme: dark){:root{--ink:#e8eeec;--muted:#a3b1ad;--line:#33423e;--brand:#3fa08c;--bg:#111816;--card:#1a2421;--err:#f08a8a}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  header{background:var(--brand);color:#fff;padding:14px 16px;font-weight:600}
+  main{padding:16px;max-width:520px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+  h1{font-size:1.25rem;margin:0 0 8px}
+  p{margin:0 0 12px}
+  .small{font-size:.875rem;color:var(--muted)}
+  .b{display:block;width:100%;text-align:center;padding:14px;font:inherit;font-weight:600;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);margin-bottom:8px;cursor:pointer}
+  .b.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  .b[disabled]{opacity:.55}
+  .b input{display:none}
+  ol{margin:0 0 12px 20px;padding:0}
+  li{margin-bottom:4px;word-break:break-word}
+  a{color:var(--brand)}
+  #msg{min-height:1.4em;margin-top:4px}
+  #msg.err{color:var(--err);font-weight:600}
+</style>
+</head>
+<body>
+<header>Newbury Expense Reports</header>
+<main id="main"></main>
+<script>
+var ENDPOINT = 'https://script.google.com/macros/s/AKfycbx_jAdIyKrQPvolf48v1RXCN55jUdIXBbQ4o7jjnleRblbOF3gWzjux8IUuqIspBT26Mg/exec';
+var MAX_PAGES = 10;
+var TOKEN = (location.hash.replace(/^#/, '').match(/^[a-f0-9]{32}$/i) || [''])[0];
+var FILES = [];
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function card(title, body){ $('main').innerHTML = '<div class="card"><h1>' + title + '</h1>' + body + '</div>'; }
+function say(text, bad){ var m = $('msg'); if (m){ m.className = bad ? 'err' : ''; m.textContent = text; } }
+
+// Sent as plain text so the browser makes one simple request, and with no cookies so the phone's Google sign-ins are never involved.
+function call(body){
+  return fetch(ENDPOINT, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+    .then(function(res){ return res.text(); })
+    .then(function(t){ var j; try { j = JSON.parse(t); } catch (e) { throw new Error('The expense tool did not answer. Try again in a minute.'); }
+      if (!j.ok) throw new Error(j.error || 'The photo was not saved. Try again.');
+      return j; },
+      function(){ throw new Error('The photo could not be sent. Check your connection and try again.'); });
+}
+
+function page(){
+  var n = FILES.length;
+  var inp = function(label, extra, cls){ return '<label class="b ' + cls + '">' + label + '<input type="file" ' + extra + ' onchange="add(this.files);this.value=\'\'"></label>'; };
+  var h = '<p class="small">The photo attaches to the expense report you have open on your computer. If the receipt has more than one page, take a photo of each page, then send. Sending can take up to a minute.</p>';
+  if (n) h += '<p><b>' + n + ' page' + (n > 1 ? 's' : '') + ' ready:</b></p><ol>' + FILES.map(function(f, k){ return '<li>' + esc(f.name) + ' <a href="#" onclick="drop(' + k + ');return false">Remove</a></li>'; }).join('') + '</ol>' +
+    '<button type="button" class="b primary" id="send" onclick="send()">Send ' + (n > 1 ? n + ' pages' : 'photo') + '</button>';
+  h += inp(n ? 'Take a photo of another page' : 'Take photo', 'accept="image/*" capture="environment"', n ? '' : 'primary') +
+    inp(n ? 'Add from photo library' : 'Choose from photo library', 'accept="image/*,application/pdf" multiple', '') + '<div id="msg" class="small"></div>';
+  card('Add a receipt photo', h);
+}
+function add(list){
+  var fs = Array.prototype.slice.call(list || []);
+  for (var k = 0; k < fs.length; k++){
+    var pdf = fs[k].type === 'application/pdf';
+    if (!/^image\//.test(fs[k].type) && !pdf && !/\.hei[cf]$/i.test(fs[k].name || '')) return say('Choose a photo or a PDF.', true);
+    if (pdf && (fs.length > 1 || FILES.length)) return say('Send a PDF by itself, not with other pages.', true);
+    if (pdf && fs[k].size > 6 * 1024 * 1024) return say('That PDF is over 6 MB. Take a photo of the receipt instead.', true);
+    if (fs[k].size > 15 * 1024 * 1024) return say('That file is over 15 MB. Take a smaller photo.', true);
+  }
+  if (FILES.length && FILES[0].type === 'application/pdf' && fs.length) return say('Send a PDF by itself, not with other pages.', true);
+  if (FILES.length + fs.length > MAX_PAGES) return say('A receipt can have up to ' + MAX_PAGES + ' pages.', true);
+  if (!fs.length) return;
+  FILES = FILES.concat(fs); page();
+}
+function drop(k){ FILES.splice(k, 1); page(); }
+
+// A photo is shrunk to at most 1600 pixels on its long side and sent as a JPEG; a PDF is sent as it is.
+function readOne(file){
+  return new Promise(function(res, rej){
+    var bad = function(msg){ var e = new Error(msg); e.userMsg = msg; return e; };
+    if (file.type === 'application/pdf'){
+      var fr = new FileReader();
+      fr.onload = function(){ res({ name: file.name, mime: 'application/pdf', data: String(fr.result).split(',')[1] }); };
+      fr.onerror = function(){ rej(bad('That PDF could not be read. Take a photo of the receipt instead.')); };
+      fr.readAsDataURL(file); return;
+    }
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function(){
+      var max = 1600, w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, max / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      res({ name: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.82).split(',')[1] });
+    };
+    img.onerror = function(){ URL.revokeObjectURL(url); rej(bad('"' + file.name + '" could not be read as a picture. Use Take photo instead.')); };
+    img.src = url;
+  });
+}
+function readAll(files){
+  if (files.length === 1) return readOne(files[0]);
+  return Promise.all(files.map(readOne)).then(function(rs){
+    var pages = rs.map(function(r){ return r.data; });
+    return { name: rs[0].name, mime: 'image/jpeg', data: pages[0], pages: pages };
+  });
+}
+function send(){
+  if (!FILES.length) return;
+  var btn = $('send'), n = FILES.length; if (btn) btn.disabled = true;
+  say('Sending… This can take up to a minute. Keep this page open until it says the photo was sent.');
+  readAll(FILES).then(function(r){ return call({ token: TOKEN, r: r }); }).then(function(){
+    card((n > 1 ? 'Photos' : 'Photo') + ' sent', '<p>Look at your computer: the receipt is now on your expense report. You can close this page.</p>');
+  }, function(e){ say((e && (e.userMsg || e.message)) || 'That photo could not be sent. Try again.', true); if (btn) btn.disabled = false; });
+}
+
+if (!TOKEN) card('This link is not complete', '<p>On your computer, open your expense report and click <b>Add from phone</b>, then scan the code it shows.</p>');
+else {
+  page();
+  // Says so right away if the code is old or was already used, before anyone takes a photo.
+  call({ action: 'check', token: TOKEN }).then(function(j){
+    if (j.used) card('This link was already used', '<p>On your computer, click <b>Add from phone</b> again to send another photo.</p>');
+  }, function(e){ if (/expired/i.test(e.message)) card('This link has expired', '<p>On your computer, click <b>Add from phone</b> again and scan the new code.</p>'); });
+}
+</script>
+</body>
+</html>
